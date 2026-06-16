@@ -1,0 +1,14 @@
+[global]
+ioengine=libaio
+direct=1
+group_reporting=1
+directory=${DIR}
+size=1G
+runtime=30
+time_based=1
+ramp_time=5
+bs=${BS}
+iodepth=${IODEPTH}
+
+[randwrite]
+rw=randwrite

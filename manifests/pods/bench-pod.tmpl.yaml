@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${POD_NAME}
+  labels:
+    app: kata-io-bench
+spec:
+  ${RUNTIME_CLASS_LINE}
+  restartPolicy: Never
+  nodeSelector:
+    agentpool: ${AGENTPOOL}
+  containers:
+    - name: bench
+      image: ${BENCH_IMAGE}
+      command: ["sleep", "infinity"]
+      resources:
+        requests:
+          cpu: "4"
+          memory: 8Gi
+        limits:
+          cpu: "8"
+          memory: 16Gi
+      volumeMounts:
+        - name: data
+          mountPath: /mnt/data
+  volumes:
+    - name: data
+      ${VOLUME_SOURCE}

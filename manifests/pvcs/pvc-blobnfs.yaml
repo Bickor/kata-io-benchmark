@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bench-blobnfs
+spec:
+  accessModes: ["ReadWriteMany"]
+  storageClassName: azureblob-nfs-premium
+  resources:
+    requests:
+      storage: 100Gi
