@@ -7,7 +7,7 @@
 export RG="${RG:-kata-io-bench-rg}"
 export LOCATION="${LOCATION:-eastus2}"
 export CLUSTER="${CLUSTER:-kata-io-bench}"
-export K8S_VERSION="${K8S_VERSION:-1.30}"
+export K8S_VERSION="${K8S_VERSION:-1.33}"
 
 # --- Node pools ---
 export SYSTEM_POOL="systempool"

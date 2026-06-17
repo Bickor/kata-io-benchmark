@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kata vs runc I/O Benchmark — Results</title>
+<style>
+  :root {
+    --bg: #0f1419;
+    --panel: #1a212b;
+    --panel-2: #222b38;
+    --text: #e6edf3;
+    --muted: #9aa7b4;
+    --border: #2d3947;
+    --accent: #4ea1ff;
+    --good: #3fb950;
+    --bad: #f85149;
+    --warn: #d29922;
+    --warnbg: #2b2310;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.55;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 20px; margin: 40px 0 12px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+  h3 { font-size: 15px; margin: 24px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+  .sub { color: var(--muted); font-size: 14px; margin: 0 0 24px; }
+  code { background: var(--panel-2); padding: 1px 6px; border-radius: 4px; font-size: 13px; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin: 24px 0; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+  .card .label { color: var(--muted); font-size: 13px; }
+  .card .big { font-size: 30px; font-weight: 700; margin: 6px 0 2px; }
+  .card .note { font-size: 12px; color: var(--muted); }
+  .card.bad .big { color: var(--bad); }
+  .card.good .big { color: var(--good); }
+  .card.warn .big { color: var(--warn); }
+
+  .callout { border-radius: 10px; padding: 14px 18px; margin: 18px 0; font-size: 14px; border: 1px solid; }
+  .callout.auth { background: #0d2818; border-color: #1f6f3d; }
+  .callout.auth strong { color: var(--good); }
+  .callout.warn { background: var(--warnbg); border-color: #6b561a; }
+  .callout.warn strong { color: var(--warn); }
+  .callout.info { background: #0d1d2e; border-color: #1f4f7a; }
+
+  table { border-collapse: collapse; width: 100%; margin: 12px 0 8px; font-size: 14px; background: var(--panel); border-radius: 8px; overflow: hidden; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); }
+  th { background: var(--panel-2); color: var(--muted); font-weight: 600; font-size: 13px; }
+  tr:last-child td { border-bottom: none; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr:hover { background: #20293450; }
+
+  .pct { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .pct.crit { color: var(--bad); }
+  .pct.ok { color: var(--good); }
+  .pct.mid { color: var(--warn); }
+  .pct.na { color: var(--muted); }
+
+  .bar-cell { min-width: 160px; }
+  .bar { position: relative; height: 18px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
+  .bar > span { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
+  .bar .runc { background: var(--accent); opacity: .35; width: 100%; }
+  .bar .kata { background: var(--bad); }
+  .bar.ok .kata { background: var(--good); }
+  .bar.mid .kata { background: var(--warn); }
+
+  details { margin: 10px 0; }
+  summary { cursor: pointer; color: var(--accent); font-size: 14px; padding: 6px 0; }
+  .muted { color: var(--muted); }
+  pre { background: #0b0f14; border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .step { background: var(--panel); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; padding: 14px 18px; margin: 14px 0; }
+  .step h3 { margin-top: 4px; color: var(--text); text-transform: none; letter-spacing: 0; font-size: 16px; }
+  .step .what { font-size: 13px; color: var(--muted); margin: 4px 0 10px; }
+  ol.flow { padding-left: 20px; }
+  ol.flow li { margin: 4px 0; }
+  .tree { font-size: 13px; }
+  footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
+  .pill { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); margin-left: 8px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>Kata Containers vs runc — Remote-Storage I/O Benchmark</h1>
+  <p class="sub">
+    AKS · region <code>eastus2</code> · k8s 1.33 · 8 runtime×backend combos · 3 reps/cell ·
+    288 fio + 48 dd runs · "Headline" profile · generated 2026-06-17
+    <span class="pill">Reproduces work item 19898</span>
+  </p>
+
+  <div class="callout auth">
+    <strong>Bottom line.</strong> The ~88% Kata write-throughput regression from work item 19898
+    <strong>reproduces strongly</strong> and is specific to <strong>file/NFS storage routed through
+    virtio-fs</strong>. On Blob NFS, Kata reaches only <strong>4.4%</strong> of runc's durable write
+    throughput; on Azure Files NFS, <strong>6.2%</strong>. Block storage (Azure Managed Disk) is
+    <strong>unaffected (99.4%)</strong> — confirming the bottleneck is the virtio-fs file path, not VM
+    isolation itself.
+  </div>
+
+  <!-- KPI cards -->
+  <div class="cards">
+    <div class="card bad">
+      <div class="label">Blob NFS — durable write</div>
+      <div class="big">4.4%</div>
+      <div class="note">kata 13.3 vs runc 305 MB/s</div>
+    </div>
+    <div class="card bad">
+      <div class="label">Azure Files NFS — durable write</div>
+      <div class="big">6.2%</div>
+      <div class="note">kata 50.6 vs runc 815 MB/s</div>
+    </div>
+    <div class="card good">
+      <div class="label">Managed Disk (block) — durable write</div>
+      <div class="big">99.4%</div>
+      <div class="note">kata 155 vs runc 156 MB/s</div>
+    </div>
+    <div class="card warn">
+      <div class="label">Local NVMe (emptyDir)</div>
+      <div class="big">55.7%</div>
+      <div class="note">kata 724 vs runc 1300 MB/s</div>
+    </div>
+  </div>
+
+  <!-- AUTHORITATIVE -->
+  <h2>dd sequential write — durable throughput <span class="pill" style="border-color:#1f6f3d;color:var(--good)">AUTHORITATIVE</span></h2>
+  <p class="sub" style="margin-bottom:8px">
+    Original 19898 repro pattern: <code>dd if=/dev/zero of=/mnt/data/x bs=1M count=256 conv=fdatasync</code>.
+    Values are median&nbsp;[min–max] MB/s across 3 reps. <code>conv=fdatasync</code> forces a durable
+    flush, so this measures real storage throughput (unlike the fio write rows below).
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Backend</th>
+        <th class="num">runc MB/s</th>
+        <th class="num">kata MB/s</th>
+        <th class="num">kata % of runc</th>
+        <th class="bar-cell">kata relative to runc</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Blob NFS</td>
+        <td class="num">305.0 <span class="muted">[286–325]</span></td>
+        <td class="num">13.3 <span class="muted">[11.8–21.9]</span></td>
+        <td class="num pct crit">4.4%</td>
+        <td><div class="bar"><span class="runc"></span><span class="kata" style="width:4.4%"></span></div></td>
+      </tr>
+      <tr>
+        <td>Azure Files NFS</td>
+        <td class="num">815.0 <span class="muted">[786–868]</span></td>
+        <td class="num">50.6 <span class="muted">[45.6–55.5]</span></td>
+        <td class="num pct crit">6.2%</td>
+        <td><div class="bar"><span class="runc"></span><span class="kata" style="width:6.2%"></span></div></td>
+      </tr>
+      <tr>
+        <td>Azure Managed Disk <span class="muted">(block)</span></td>
+        <td class="num">156.0 <span class="muted">[146–160]</span></td>
+        <td class="num">155.0 <span class="muted">[153–160]</span></td>
+        <td class="num pct ok">99.4%</td>
+        <td><div class="bar ok"><span class="runc"></span><span class="kata" style="width:99.4%"></span></div></td>
+      </tr>
+      <tr>
+        <td>Local NVMe <span class="muted">(emptyDir)</span></td>
+        <td class="num">1300.0 <span class="muted">[992–1300]</span></td>
+        <td class="num">724.0 <span class="muted">[696–733]</span></td>
+        <td class="num pct mid">55.7%</td>
+        <td><div class="bar mid"><span class="runc"></span><span class="kata" style="width:55.7%"></span></div></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout info">
+    <strong>Reading the bars.</strong> The faded blue bar is runc (100% reference); the solid bar is
+    Kata's share of runc throughput. Red = severe regression (file/NFS), green = parity (block),
+    amber = partial loss (local NVMe via virtio-fs).
+  </div>
+
+  <details>
+    <summary>Show raw per-rep dd throughput (24 runs)</summary>
+    <table>
+      <thead><tr><th>Backend</th><th>Runtime</th><th class="num">Rep 1</th><th class="num">Rep 2</th><th class="num">Rep 3</th></tr></thead>
+      <tbody>
+        <tr><td>Blob NFS</td><td>runc</td><td class="num">305</td><td class="num">286</td><td class="num">325</td></tr>
+        <tr><td>Blob NFS</td><td>kata</td><td class="num">21.9</td><td class="num">13.3</td><td class="num">11.8</td></tr>
+        <tr><td>Azure Files NFS</td><td>runc</td><td class="num">786</td><td class="num">868</td><td class="num">815</td></tr>
+        <tr><td>Azure Files NFS</td><td>kata</td><td class="num">50.6</td><td class="num">55.5</td><td class="num">45.6</td></tr>
+        <tr><td>Managed Disk</td><td>runc</td><td class="num">146</td><td class="num">156</td><td class="num">160</td></tr>
+        <tr><td>Managed Disk</td><td>kata</td><td class="num">155</td><td class="num">153</td><td class="num">160</td></tr>
+        <tr><td>Local NVMe</td><td>runc</td><td class="num">992</td><td class="num">1300</td><td class="num">1300</td></tr>
+        <tr><td>Local NVMe</td><td>kata</td><td class="num">724</td><td class="num">733</td><td class="num">696</td></tr>
+      </tbody>
+    </table>
+    <p class="muted" style="font-size:13px">GB/s values normalized to MB/s (×1000, decimal).</p>
+  </details>
+
+  <!-- fio CAVEAT -->
+  <h2>fio write bandwidth <span class="pill" style="border-color:#6b561a;color:var(--warn)">⚠️ NOT AUTHORITATIVE</span></h2>
+
+  <div class="callout warn">
+    <strong>Why these numbers are misleading.</strong> With a short <code>runtime=10s</code> +
+    <code>time_based</code>, writes are absorbed by page cache and <code>fsync_on_close</code> drains
+    <em>after</em> the timed window — so reported bandwidth measures buffering, not durable storage. On
+    Kata the extra <strong>guest-VM page-cache layer inflates fio write bw</strong>, making it appear
+    faster than runc (physically implausible). Use the dd table above for the write conclusion; these
+    rows are kept for completeness only. Bandwidth in MiB/s (fio KiB/s ÷ 1024), median&nbsp;[min–max].
+  </div>
+
+  <details>
+    <summary>Show full fio matrix (32 rows: seqwrite / seqread / randrw × bs × qd)</summary>
+    <table>
+      <thead>
+        <tr><th>Backend</th><th>Job</th><th class="num">bs</th><th class="num">qd</th>
+            <th class="num">runc median [min–max]</th><th class="num">kata median [min–max]</th><th class="num">kata % runc</th></tr>
+      </thead>
+      <tbody id="fiobody"></tbody>
+    </table>
+    <p class="muted" style="font-size:13px">
+      seqread rows read 0.00 across the board (the timed window plus pre-conditioning left nothing to
+      read back through O_DIRECT) — not a meaningful read result, included only for matrix completeness.
+    </p>
+  </details>
+
+  <h2>Test configuration</h2>
+  <table>
+    <tbody>
+      <tr><th>Subscription</th><td>AKS Long Running Things <code>359833f5-8592-40b6-8175-edc664e2196a</code></td></tr>
+      <tr><th>Region / RG / cluster</th><td><code>eastus2</code> / <code>kata-io-bench-rg</code> / <code>kata-io-bench</code> (k8s 1.33)</td></tr>
+      <tr><th>Node pools</th><td>systempool D4s_v5 · runcpool D32s_v6 · katapool D32s_v6 · localpool D32ds_v6 (NVMe)</td></tr>
+      <tr><th>Kata enablement</th><td><code>--workload-runtime KataVmIsolation --os-sku AzureLinux</code> → <code>runtimeClassName: kata-vm-isolation</code> (Pod Sandboxing)</td></tr>
+      <tr><th>Backends</th><td>Blob NFS · Azure Files (NFS v4.1 premium) · Azure Managed Disk · local emptyDir NVMe</td></tr>
+      <tr><th>Profile (Headline)</th><td>fio <code>runtime=10</code> / <code>ramp_time=2</code>; jobs seqwrite/seqread/randrw; bs 4k/1M; qd 1/64; 3 reps</td></tr>
+      <tr><th>Matrix size</th><td>288 fio runs + 48 dd runs · ≈ 2 h wall</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout info">
+    <strong>Confounders.</strong> Azure Files here is <strong>NFS v4.1</strong> (not SMB). The
+    <code>local</code> row is <strong>emptyDir on Standard_D32ds_v6</strong> local NVMe — a different SKU
+    than the Standard_D32s_v6 remote pools (which have no temp disk), so the local row is a relative
+    NVMe floor, not a like-for-like SKU comparison.
+  </div>
+
+  <h2>How to reproduce this benchmark</h2>
+  <p class="sub" style="margin-bottom:8px">
+    The whole benchmark is five ordered shell scripts under <code>scripts/</code>, driven by a single
+    config file (<code>scripts/env.sh</code>). Everything is <code>az aks</code> CLI + plain kubectl
+    manifests — no Helm, no operators. Each script is idempotent and can be re-run.
+  </p>
+
+  <h3>Prerequisites</h3>
+  <ul>
+    <li><code>az</code> CLI (logged in: <code>az login</code>) with rights to create an AKS cluster + premium storage in your subscription.</li>
+    <li><code>kubectl</code> and <code>envsubst</code> (from <code>gettext</code>) on the PATH.</li>
+    <li><code>jq</code> (used by <code>03-report.sh</code> to parse fio JSON).</li>
+    <li>A subscription where AKS <strong>Pod Sandboxing (Kata)</strong> is available, and the
+        <code>KataVMIsolationPreview</code> feature registered. The chosen VM SKUs
+        (<code>D32s_v6</code> / <code>D32ds_v6</code>) must support nested virtualization — the
+        provision script <em>fails loud</em> if the <code>kata-vm-isolation</code> RuntimeClass or a
+        smoke pod doesn't come up.</li>
+  </ul>
+
+  <h3>Repository layout</h3>
+  <pre class="tree"><code>kata-io-benchmark/
+├── scripts/
+│   ├── env.sh          # all config + sweep knobs (override via env vars)
+│   ├── lib.sh          # helpers: log/die/require/wait_ready
+│   ├── 00-provision.sh # az aks: cluster + 4 node pools + Kata smoke test
+│   ├── 01-storage.sh   # StorageClass + PVCs (blob NFS, files NFS, managed disk)
+│   ├── 02-run.sh       # the matrix: for runtime×backend×rep → dd + fio
+│   ├── 03-report.sh    # parse results/raw/* → results/report.md
+│   └── 99-teardown.sh  # delete the resource group
+├── manifests/
+│   ├── storageclasses/ # azurefile-nfs-premium SC
+│   ├── pvcs/           # 100Gi PVC per remote backend
+│   └── pods/           # bench-pod + kata-smoke templates (envsubst)
+├── fio/jobs/           # seqwrite/seqread/randrw/... .fio (env-templated)
+└── results/            # raw/ (JSON + dd logs), report.md, report.html</code></pre>
+
+  <h3>The five-step pipeline</h3>
+
+  <div class="step">
+    <h3>0 · Provision &nbsp;<code>./scripts/00-provision.sh</code></h3>
+    <p class="what">Creates the resource group, the AKS cluster (with the blob CSI driver), and four
+      node pools, then fails loud unless a Kata smoke pod actually runs.</p>
+    <pre><code>az group create -n kata-io-bench-rg -l eastus2
+
+az aks create -g kata-io-bench-rg -n kata-io-bench \
+  --kubernetes-version 1.33 \
+  --nodepool-name systempool --node-count 1 \
+  --node-vm-size Standard_D4s_v5 \
+  --enable-blob-driver --generate-ssh-keys
+
+# runc pool (remote storage tests)
+az aks nodepool add -g kata-io-bench-rg --cluster-name kata-io-bench \
+  --name runcpool --node-count 1 --node-vm-size Standard_D32s_v6 --mode User
+
+# kata pool — Pod Sandboxing is enabled HERE:
+az aks nodepool add -g kata-io-bench-rg --cluster-name kata-io-bench \
+  --name katapool --node-count 1 --node-vm-size Standard_D32s_v6 \
+  --os-sku AzureLinux --workload-runtime KataVmIsolation --mode User
+
+# local-NVMe baseline pool (also Kata-capable)
+az aks nodepool add -g kata-io-bench-rg --cluster-name kata-io-bench \
+  --name localpool --node-count 1 --node-vm-size Standard_D32ds_v6 \
+  --os-sku AzureLinux --workload-runtime KataVmIsolation --mode User</code></pre>
+    <p class="what" style="margin-top:10px">Kata is selected per-pod later via
+      <code>runtimeClassName: kata-vm-isolation</code>; runc pods simply omit it. The script verifies
+      the RuntimeClass exists and runs a smoke pod on both Kata pools, aborting (no silent SKU swap)
+      if nested-virt isn't available.</p>
+  </div>
+
+  <div class="step">
+    <h3>1 · Storage &nbsp;<code>./scripts/01-storage.sh</code></h3>
+    <p class="what">Applies one StorageClass + a 100&nbsp;Gi PVC per remote backend. The
+      <code>local</code> backend needs nothing here — it's an <code>emptyDir</code> on the NVMe pool.</p>
+    <pre><code>kubectl apply -f manifests/storageclasses/sc-azurefile-nfs.yaml  # Premium_LRS, protocol=nfs, nconnect=4
+kubectl apply -f manifests/pvcs/pvc-blobnfs.yaml         # SC azureblob-nfs-premium, RWX
+kubectl apply -f manifests/pvcs/pvc-azurefile-nfs.yaml   # SC azurefile-nfs-premium, RWX
+kubectl apply -f manifests/pvcs/pvc-manageddisk.yaml     # SC managed-csi-premium, RWO
+kubectl wait --for=jsonpath='{.status.phase}'=Bound pvc/bench-blobnfs ...</code></pre>
+  </div>
+
+  <div class="step">
+    <h3>2 · Run the matrix &nbsp;<code>./scripts/02-run.sh</code></h3>
+    <p class="what">For every <code>runtime × backend × rep</code> it renders a pod from a template
+      (pinned to the right pool via <code>nodeSelector: agentpool=...</code>, mounting that backend's
+      volume at <code>/mnt/data</code>), installs fio, then runs dd + the fio sweep and saves raw output.</p>
+    <pre><code># the AUTHORITATIVE durable-write measurement (the original 19898 repro):
+dd if=/dev/zero of=/mnt/data/seq-write bs=1M count=256 conv=fdatasync
+
+# then the fio sweep (jobs × block sizes × io depths), JSON per cell:
+fio /tmp/job.fio --output-format=json   # seqwrite.fio: ioengine=libaio direct=1 fsync_on_close=1</code></pre>
+    <p class="what" style="margin-top:10px">Raw files land in <code>results/raw/</code> named
+      <code>&lt;runtime&gt;__&lt;backend&gt;__rep&lt;N&gt;__&lt;job&gt;__bs&lt;bs&gt;__qd&lt;qd&gt;.json</code>
+      and <code>..._dd_seqwrite.log</code> / <code>..._dd_seqread.log</code>. The harness is resilient:
+      a flaky <code>kubectl exec</code>, a failed fio install (5× retry), or a 0-byte JSON logs a WARN
+      and continues instead of aborting the whole sweep.</p>
+  </div>
+
+  <div class="step">
+    <h3>3 · Report &nbsp;<code>./scripts/03-report.sh</code></h3>
+    <p class="what">Parses every dd log and fio JSON, computes median&nbsp;[min–max] across reps, and
+      writes <code>results/report.md</code> — the dd (fdatasync) summary table is the authoritative
+      write result; the fio write table is emitted with the page-cache caveat.</p>
+    <pre><code>./scripts/03-report.sh    # → results/report.md  (this HTML is rendered from it)</code></pre>
+  </div>
+
+  <div class="step">
+    <h3>9 · Teardown &nbsp;<code>FORCE=1 ./scripts/99-teardown.sh</code></h3>
+    <p class="what">Deletes the entire resource group so billing stops.</p>
+    <pre><code>az group delete -n kata-io-bench-rg --yes --no-wait</code></pre>
+  </div>
+
+  <h3>Reproducing exactly this "Headline" profile</h3>
+  <p class="sub" style="margin-bottom:8px">
+    The full sweep in <code>env.sh</code> (3 block sizes × 3 io depths × 5 jobs) takes 8–11&nbsp;h. The
+    results on this page used a trimmed "Headline" profile (~2&nbsp;h) by overriding the sweep knobs as
+    environment variables before <code>02-run.sh</code>:
+  </p>
+  <pre><code>git clone &lt;repo&gt; &amp;&amp; cd kata-io-benchmark
+az login
+
+./scripts/00-provision.sh
+./scripts/01-storage.sh
+
+# Headline profile — trims block sizes, io depths, and jobs; keeps 3 reps:
+export FIO_JOBS="seqwrite seqread randrw"
+export BLOCK_SIZES="4k 1M"
+export IO_DEPTHS="1 64"
+export REPS=3
+# (fio jobs were also set to runtime=10 / ramp_time=2 for this profile)
+./scripts/02-run.sh
+
+./scripts/03-report.sh
+FORCE=1 ./scripts/99-teardown.sh</code></pre>
+  <p class="muted" style="font-size:13px">
+    Any value in <code>scripts/env.sh</code> is overridable from the environment — e.g.
+    <code>LOCATION=westus2 REMOTE_VM_SKU=Standard_D16s_v5 BACKENDS="blobnfs manageddisk" ./scripts/00-provision.sh</code>.
+    To run a single combo for a quick check: <code>RUNTIMES="runc kata" BACKENDS="blobnfs" REPS=1 ./scripts/02-run.sh</code>.
+  </p>
+
+  <footer>
+    Generated from <code>results/report.md</code> (288 fio JSON + 48 dd logs in <code>results/raw/</code>).
+    Authoritative write metric: dd <code>conv=fdatasync</code>. One known WARN:
+    <code>kata__local__rep1__seqread__bs1M__qd64.json</code> was 0-byte (tolerated by the parser).
+  </footer>
+
+</div>
+
+<script>
+// fio matrix data: [backend, job, bs, qd, runcMedian, runcMin, runcMax, kataMedian, kataMin, kataMax, pctText]
+const fio = [
+ ["blobnfs","seqwrite","4k","1","0.06","0.01","0.07","8.36","7.27","11.50","13933.3%"],
+ ["blobnfs","seqwrite","4k","64","0.31","0.18","0.51","30.74","0.00","93.29","9916.1%"],
+ ["blobnfs","seqwrite","1M","1","3.36","1.83","3.65","254.33","0.00","409.60","7569.3%"],
+ ["blobnfs","seqwrite","1M","64","95.15","82.10","102.78","407.14","0.00","427.18","427.9%"],
+ ["blobnfs","seqread","4k","1","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["blobnfs","seqread","4k","64","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["blobnfs","seqread","1M","1","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["blobnfs","seqread","1M","64","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["blobnfs","randrw","4k","1","0.03","0.03","0.04","0.04","0.00","0.04","133.3%"],
+ ["blobnfs","randrw","4k","64","0.67","0.50","0.70","0.04","0.04","0.05","6.0%"],
+ ["blobnfs","randrw","1M","1","7.80","7.09","8.46","5.20","4.97","5.88","66.7%"],
+ ["blobnfs","randrw","1M","64","148.21","139.50","158.46","0.00","0.00","6.09","0.0%"],
+ ["azurefile-nfs","seqwrite","4k","1","1.29","1.19","1.34","17.60","17.39","18.42","1364.3%"],
+ ["azurefile-nfs","seqwrite","4k","64","39.99","17.60","45.45","253.47","0.00","279.91","633.8%"],
+ ["azurefile-nfs","seqwrite","1M","1","55.43","55.09","58.58","845.78","728.49","849.63","1525.9%"],
+ ["azurefile-nfs","seqwrite","1M","64","896.82","814.07","918.82","1303.85","1254.51","1333.50","145.4%"],
+ ["azurefile-nfs","seqread","4k","1","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["azurefile-nfs","seqread","4k","64","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["azurefile-nfs","seqread","1M","1","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["azurefile-nfs","seqread","1M","64","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["azurefile-nfs","randrw","4k","1","0.38","0.38","0.38","0.37","0.00","0.39","97.4%"],
+ ["azurefile-nfs","randrw","4k","64","20.09","19.00","22.00","0.31","0.00","0.32","1.5%"],
+ ["azurefile-nfs","randrw","1M","1","15.38","12.48","18.38","10.08","0.00","10.28","65.5%"],
+ ["azurefile-nfs","randrw","1M","64","255.42","103.50","398.27","10.96","0.00","11.46","4.3%"],
+ ["manageddisk","seqwrite","4k","1","1.91","1.80","2.04","24.38","0.00","24.82","1276.4%"],
+ ["manageddisk","seqwrite","4k","64","4.48","1.99","13.69","89.99","77.48","131.51","2008.7%"],
+ ["manageddisk","seqwrite","1M","1","123.50","110.00","148.82","63.32","55.99","107.62","51.3%"],
+ ["manageddisk","seqwrite","1M","64","100.60","100.05","102.84","70.60","57.38","110.64","70.2%"],
+ ["manageddisk","seqread","4k","1","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["manageddisk","seqread","4k","64","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["manageddisk","seqread","1M","1","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["manageddisk","seqread","1M","64","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["manageddisk","randrw","4k","1","1.58","1.52","1.67","0.45","0.00","3.79","28.5%"],
+ ["manageddisk","randrw","4k","64","3.23","3.14","5.25","6.98","0.00","7.08","216.1%"],
+ ["manageddisk","randrw","1M","1","112.55","97.46","126.35","428.36","0.00","765.72","380.6%"],
+ ["manageddisk","randrw","1M","64","99.65","98.13","140.76","928.31","853.81","1000.10","931.6%"],
+ ["local","seqwrite","4k","1","38.72","32.92","46.68","28.69","28.42","28.84","74.1%"],
+ ["local","seqwrite","4k","64","505.80","484.60","505.95","815.93","802.91","835.65","161.3%"],
+ ["local","seqwrite","1M","1","1930.31","1929.71","1943.61","2490.82","2451.72","2535.52","129.0%"],
+ ["local","seqwrite","1M","64","1952.55","1950.48","1954.99","4299.62","4285.62","4423.01","220.2%"],
+ ["local","seqread","4k","1","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["local","seqread","4k","64","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["local","seqread","1M","1","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["local","seqread","1M","64","0.00","0.00","0.00","0.00","0.00","0.00","NA"],
+ ["local","randrw","4k","1","8.96","8.90","9.02","0.00","0.00","0.00","0.0%"],
+ ["local","randrw","4k","64","172.13","172.05","172.22","13.03","0.00","13.14","7.6%"],
+ ["local","randrw","1M","1","539.85","539.15","542.54","900.81","894.51","911.01","166.9%"],
+ ["local","randrw","1M","64","578.45","578.11","580.68","1222.38","1213.98","1223.98","211.3%"],
+];
+const tbody = document.getElementById("fiobody");
+const labelMap = {"blobnfs":"Blob NFS","azurefile-nfs":"Azure Files NFS","manageddisk":"Managed Disk","local":"Local NVMe"};
+let lastBackend = null;
+for (const r of fio) {
+  const [be,job,bs,qd,rm,rmin,rmax,km,kmin,kmax,pct] = r;
+  const tr = document.createElement("tr");
+  const beCell = (be !== lastBackend) ? labelMap[be] : '<span class="muted">"</span>';
+  lastBackend = be;
+  let cls = "na";
+  if (pct !== "NA") {
+    const v = parseFloat(pct);
+    cls = v >= 90 ? "ok" : (v >= 40 ? "mid" : "crit");
+  }
+  tr.innerHTML =
+    `<td>${beCell}</td><td>${job}</td><td class="num">${bs}</td><td class="num">${qd}</td>`+
+    `<td class="num">${rm} <span class="muted">[${rmin}–${rmax}]</span></td>`+
+    `<td class="num">${km} <span class="muted">[${kmin}–${kmax}]</span></td>`+
+    `<td class="num pct ${cls}">${pct}</td>`;
+  tbody.appendChild(tr);
+}
+</script>
+</body>
+</html>

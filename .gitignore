@@ -1,1 +1,4 @@
 # local scratch
+logs/
+# repo self-snapshot artifact (regenerate on demand)
+kata-io-benchmark.zip
